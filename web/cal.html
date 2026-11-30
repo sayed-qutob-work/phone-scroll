@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Scroll calibration</title>
+<style>
+:root{--bg:#f5f5f7;--card:rgba(255,255,255,.82);--fg:#1d1d1f;--dim:#6e6e73;--line:rgba(0,0,0,.08);--band:rgba(0,0,0,.035);--accent:#0071e3;--ok:#248a3d;--bad:#d70015}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:rgba(28,28,30,.82);--fg:#f5f5f7;--dim:#98989d;--line:rgba(255,255,255,.1);--band:rgba(255,255,255,.04);--accent:#0a84ff;--ok:#30d158;--bad:#ff453a}}
+html{background:var(--bg)}
+body{margin:0;color:var(--fg);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+  height:400000px;background:repeating-linear-gradient(180deg,var(--band) 0 60px,transparent 60px 120px)}
+#card{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 32px));padding:28px 28px 22px;border-radius:20px;
+  background:var(--card);backdrop-filter:blur(30px) saturate(180%);box-shadow:0 20px 60px rgba(0,0,0,.18),0 0 0 .5px var(--line)}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:-.3px}
+p{margin:0 0 16px;color:var(--dim)}
+.btns{display:flex;gap:10px;flex-wrap:wrap}
+button{border:0;border-radius:999px;padding:10px 20px;font:600 15px/1 inherit;font-family:inherit;cursor:pointer;background:var(--accent);color:#fff}
+button.sec{background:var(--line);color:var(--fg)}
+button:disabled{opacity:.45;cursor:default}
+#st{margin-top:14px;min-height:21px;font-weight:600}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:6px 4px;border-bottom:.5px solid var(--line)}
+th{color:var(--dim);font-weight:500}
+#pos{position:fixed;right:16px;bottom:12px;color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div id="card">
+  <h1>Scroll calibration</h1>
+  <p>Click <b>Start</b>, then leave the mouse still over this page for about six seconds. It measures how far Zen scrolls per unit and how evenly the scrolling arrives.</p>
+  <div class="btns">
+    <button id="go" disabled>Start</button>
+    <button id="rec" class="sec" disabled>Record 10 s of phone scrolling</button>
+  </div>
+  <div id="st">Connecting…</div>
+  <div id="out"></div>
+</div>
+<div id="pos"></div>
+<script>
+'use strict';
+const KEY = '__TOKEN__';
+const $ = s => document.querySelector(s);
+let ws, frames = [], wheel = [], marks = [], t0 = 0, mode = null;
+scrollTo(0, 200000);
+
+addEventListener('wheel', e => { if (mode) wheel.push([e.timeStamp, e.deltaY, e.deltaMode]); }, {passive: true});
+(function loop(ts) {
+  if (mode) frames.push([ts, scrollY]);
+  $('#pos').textContent = Math.round(scrollY);
+  requestAnimationFrame(loop);
+})(performance.now());
+
+function begin(m) { mode = m; frames = []; wheel = []; marks = []; t0 = performance.now(); $('#go').disabled = $('#rec').disabled = true; }
+function upload(extra) {
+  const tr = {frames, wheel, marks, end: performance.now(), extra, live: mode === 'live',
+              ua: navigator.userAgent, dpr: devicePixelRatio, vh: innerHeight};
+  mode = null;
+  $('#st').textContent = 'Analyzing…';
+  ws.send(JSON.stringify(['trace', tr]));
+}
+const pct = v => v == null ? '–' : v.toFixed(1) + ' %';
+function show(r) {
+  $('#go').disabled = $('#rec').disabled = false;
+  if (r.error) { $('#st').textContent = r.error; $('#st').style.color = 'var(--bad)'; return; }
+  $('#st').style.color = '';
+  if (r.segments) {
+    $('#st').textContent = `Phone test at ${r.refresh_hz} Hz: ${r.segments.length} scroll stretches`;
+    $('#out').innerHTML = '<table><tr><th>Stretch</th><th>Frames</th><th>Distance</th><th>Unevenness</th></tr>' +
+      r.segments.map((s, i) => `<tr><td>${i + 1}</td><td>${s.frames}</td><td>${s.px} px</td><td>${pct(s.input_judder_pct)}</td></tr>`).join('') + '</table>';
+    return;
+  }
+  $('#st').textContent = r.saved ? `Saved: 1 unit = ${r.px_per_unit.toFixed(3)} px (display ${r.refresh_hz} Hz)`
+                                 : `Not saved: measurements disagree (display ${r.refresh_hz} Hz)`;
+  $('#st').style.color = r.saved ? 'var(--ok)' : 'var(--bad)';
+  $('#out').innerHTML = '<table><tr><th>Pass</th><th>Scrolled</th><th>px/unit</th><th>Input unevenness</th><th>Frame unevenness</th></tr>' +
+    r.passes.map(p => `<tr><td>${p.mode === 'const' ? p.hz + ' Hz steady' : 'Phone-like stroke'}</td><td>${p.scrolled_px} px</td>` +
+      `<td>${p.px_per_unit == null ? '–' : p.px_per_unit.toFixed(3)}</td><td>${pct(p.input_judder_pct)}</td><td>${pct(p.frame_judder_pct)}</td></tr>`).join('') + '</table>';
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws?k=${encodeURIComponent(KEY)}&role=cal`);
+  ws.onopen = () => { $('#st').textContent = 'Ready'; $('#go').disabled = $('#rec').disabled = false; };
+  ws.onclose = () => { $('#st').textContent = 'Disconnected, retrying…'; $('#go').disabled = $('#rec').disabled = true; setTimeout(connect, 1000); };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m[0] === 'pass') { marks.push([performance.now(), m[1], m[2]]); $('#st').textContent = `Measuring… (${m[1] + 1}/4)`; }
+    else if (m[0] === 'calend') setTimeout(() => upload(m[1]), 300);
+    else if (m[0] === 'calerr') { mode = null; show({error: m[1]}); }
+    else if (m[0] === 'report') show(m[1]);
+  };
+}
+$('#go').onclick = () => { begin('cal'); $('#st').textContent = 'Hands off the mouse…'; ws.send(JSON.stringify(['cal'])); };
+$('#rec').onclick = () => {
+  begin('live'); marks.push([performance.now(), 0, {mode: 'live'}]);
+  let left = 10;
+  $('#st').textContent = `Scroll with the phone now, mouse over this page… ${left}`;
+  const iv = setInterval(() => {
+    if (--left > 0) { $('#st').textContent = `Scroll with the phone now, mouse over this page… ${left}`; return; }
+    clearInterval(iv); upload(null);
+  }, 1000);
+};
+connect();
+</script>
+</body>
+</html>

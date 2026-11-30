@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scroll">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest?k=__TOKEN__">
+<title>Scroll</title>
+<style>
+:root{
+  --fg:#f5f5f7;--dim:rgba(235,235,245,.6);--faint:rgba(235,235,245,.3);
+  --fill:rgba(118,118,128,.24);--knob:#636366;--sep:rgba(84,84,88,.55);
+  --accent:#0a84ff;--ok:#30d158;--warn:#ff9f0a;
+  --glass:rgba(44,44,46,.58);--sheet:rgba(28,28,30,.8);
+  --ease:cubic-bezier(.32,.72,0,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--fg);
+  font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;overflow:hidden;overscroll-behavior:none;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-text-size-adjust:100%}
+body{position:fixed;inset:0}
+button{font:inherit;color:inherit}
+
+/* A real, natively scrolling page: the phone's own browser does the drag, the fling and the
+   deceleration, exactly as when reading on the phone. Its position is what the PC follows. */
+#scroller{position:fixed;inset:0;overflow-x:hidden;overflow-y:scroll;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-y}
+#scroller::-webkit-scrollbar{display:none}
+#content{height:400000px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='232' height='588'%3E%3Cg fill='rgba(255,255,255,.028)' stroke='rgba(255,255,255,.085)'%3E%3Crect x='8.5' y='8.5' width='215' height='170' rx='14'/%3E%3Crect x='8.5' y='194.5' width='104' height='120' rx='14'/%3E%3Crect x='119.5' y='194.5' width='104' height='120' rx='14'/%3E%3Crect x='8.5' y='330.5' width='215' height='249' rx='14'/%3E%3C/g%3E%3C/svg%3E") center top/232px 588px repeat-y}
+#vignette{position:fixed;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,#000 0,rgba(0,0,0,0) 24%,rgba(0,0,0,0) 76%,#000 100%)}
+
+#hint{position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;pointer-events:none;
+  color:var(--dim);font-size:15px;font-weight:500;letter-spacing:-.2px;transition:opacity .6s var(--ease),transform .6s var(--ease)}
+#hint svg{display:block;margin:0 auto 12px;opacity:.8}
+#hint.gone{opacity:0;transform:translateY(-50%) scale(.96)}
+
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%)}
+#top{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 10px);display:flex;justify-content:center;pointer-events:none;z-index:2}
+#pill{display:flex;align-items:center;gap:8px;padding:7px 14px 7px 12px;border-radius:999px;
+  font-size:13px;font-weight:600;color:var(--dim);letter-spacing:-.08px}
+#dot{width:7px;height:7px;border-radius:50%;background:var(--warn);transition:background .3s}
+.ok #dot{background:var(--ok)}
+
+#gear{position:fixed;right:calc(env(safe-area-inset-right) + 18px);bottom:calc(env(safe-area-inset-bottom) + 18px);
+  width:50px;height:50px;border-radius:50%;border:0;display:grid;place-items:center;color:var(--dim);z-index:2;
+  transition:transform .25s var(--ease)}
+#gear:active{transform:scale(.9)}
+#play{position:fixed;left:calc(env(safe-area-inset-left) + 18px);bottom:calc(env(safe-area-inset-bottom) + 18px);
+  width:50px;height:50px;border-radius:50%;border:0;display:grid;place-items:center;color:var(--dim);z-index:2;
+  transition:transform .25s var(--ease),background .25s,color .25s}
+#play:active{transform:scale(.9)}
+#play .pause,.auto #play .go{display:none}
+.auto #play .pause{display:block}
+.auto #play{background:var(--accent);color:#fff}
+
+/* two-finger gestures: chapter arrow while swiping, +/- while pinching */
+#gest{position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;
+  gap:12px;pointer-events:none;z-index:5;opacity:0;transition:opacity .22s var(--ease)}
+#gest.on{opacity:1}
+#gest .ring{width:92px;height:92px;border-radius:50%;display:grid;place-items:center;color:var(--fg);
+  transform:scale(var(--s,.6));transition:transform .12s linear,background .2s}
+#gest.armed .ring{background:var(--accent)}
+#gest.pop .ring{animation:pop .45s var(--ease)}
+@keyframes pop{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
+#glabel{font-size:15px;font-weight:600;letter-spacing:-.2px;color:var(--dim)}
+#gest.armed #glabel{color:var(--fg)}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 56px);transform:translate(-50%,-8px);padding:9px 14px;
+  border-radius:12px;font-size:13px;font-weight:600;color:var(--fg);opacity:0;pointer-events:none;z-index:5;
+  transition:opacity .3s var(--ease),transform .3s var(--ease);white-space:nowrap}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .45s var(--ease);z-index:3}
+#sheet{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:4;
+  border-radius:24px;padding:8px 20px 18px;background:var(--sheet);
+  -webkit-backdrop-filter:blur(40px) saturate(180%);backdrop-filter:blur(40px) saturate(180%);
+  transform:translateY(calc(100% + 40px));transition:transform .55s var(--ease);
+  max-height:calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);overflow-y:auto;overscroll-behavior:contain}
+.open #scrim{opacity:1;pointer-events:auto}
+.open #sheet{transform:none}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--faint);margin:0 auto 6px}
+.head{display:flex;align-items:center;justify-content:space-between;padding:4px 0 10px}
+.head h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-.4px}
+.head button{border:0;background:none;color:var(--accent);font-weight:600;font-size:17px;padding:6px 0 6px 12px}
+.row{padding:13px 0}
+.row+.row{border-top:.5px solid var(--sep)}
+.label{display:flex;justify-content:space-between;align-items:baseline;font-size:15px;color:var(--dim);margin-bottom:10px}
+.label b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:30px;background:transparent;margin:0;display:block}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;
+  background:linear-gradient(90deg,var(--accent) var(--p,30%),var(--fill) var(--p,30%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-12px;border-radius:50%;background:#fff;
+  box-shadow:0 .5px 4px rgba(0,0,0,.12),0 6px 13px rgba(0,0,0,.12)}
+
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px}
+.seg button{position:relative;z-index:1;border:0;background:none;font-size:13px;font-weight:500;padding:8px 0;border-radius:7px;
+  transition:color .2s}
+.seg button[aria-pressed=true]{font-weight:600}
+.seg .knob{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--knob);
+  box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);transition:transform .4s var(--ease)}
+.foot{margin-top:10px;font-size:12px;color:var(--faint);text-align:center;font-variant-numeric:tabular-nums;min-height:15px}
+.cap{margin:2px 0 4px;font-size:13px;line-height:1.35;color:var(--faint)}
+.tip{margin:6px 0 2px;padding:10px 12px;border-radius:12px;background:rgba(10,132,255,.14);color:#64b5ff;font-size:13px;line-height:1.35}
+</style>
+</head>
+<body>
+<div id="scroller"><div id="content"></div></div>
+<div id="vignette"></div>
+
+<div id="hint">
+  <svg width="26" height="46" viewBox="0 0 26 46" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1" y="1" width="24" height="44" rx="12"/><path d="M8 17l5-5 5 5M8 29l5 5 5-5"/>
+  </svg>
+  Scroll here like a normal page
+</div>
+
+<div id="top"><div id="pill" class="glass"><span id="dot"></span><span id="stxt">Connecting…</span></div></div>
+
+<div id="gest" aria-hidden="true">
+  <div class="ring glass"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+    stroke-linecap="round" stroke-linejoin="round"><path id="gpath" d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+  <div id="glabel"></div>
+</div>
+<div id="toast" class="glass" role="status"></div>
+
+<button id="play" class="glass" aria-label="Start auto-scroll">
+  <svg class="go" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.8v14.4a1 1 0 0 0 1.5.86l11.3-7.2a1 1 0 0 0 0-1.72L8.5 3.94A1 1 0 0 0 7 4.8z"/></svg>
+  <svg class="pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></svg>
+</button>
+
+<button id="gear" class="glass" aria-label="Settings">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.4"/><circle cx="10" cy="17" r="2.4"/>
+  </svg>
+</button>
+
+<div id="scrim"></div>
+<div id="sheet" role="dialog" aria-label="Settings">
+  <div class="grab"></div>
+  <div class="head"><h2>Scrolling</h2><button id="done">Done</button></div>
+  <div class="row">
+    <div class="label"><span>Speed on the PC</span><b id="spv">2.0×</b></div>
+    <input id="speed" type="range" min="0.5" max="6" step="0.1" value="2">
+  </div>
+  <div class="row">
+    <div class="label"><span>Direction</span></div>
+    <div class="seg" id="dir"><span class="knob"></span>
+      <button data-v="1">Natural</button><button data-v="0">Reversed</button>
+    </div>
+  </div>
+  <div class="row">
+    <div class="label"><span>Auto-scroll speed</span><b id="asv">90 px/s</b></div>
+    <input id="aspeed" type="range" min="20" max="400" step="5" value="90">
+  </div>
+  <div class="row">
+    <div class="label"><span>Next chapter: two fingers</span></div>
+    <div class="seg" id="swipe"><span class="knob"></span>
+      <button data-v="1">Swipe right</button><button data-v="0">Swipe left</button>
+    </div>
+  </div>
+  <div class="row" id="readrow" hidden>
+    <div class="label"><span>Read aloud</span></div>
+    <div class="seg" id="read"><span class="knob"></span>
+      <button data-v="off">Off</button><button data-v="follow">Follow</button><button data-v="handsfree">Hands-free</button>
+    </div>
+  </div>
+  <div class="row" id="awakerow" hidden>
+    <div class="label"><span>Keep this screen on</span><b id="awst"></b></div>
+    <div class="seg" id="awake"><span class="knob"></span>
+      <button data-v="1">On</button><button data-v="0">Off</button>
+    </div>
+  </div>
+  <div class="cap">Two fingers on the page: swipe sideways for the next or previous chapter, pinch to zoom the PC page. Tap the page to stop auto-scroll.</div>
+  <div id="tip" class="tip" hidden>For full screen: tap Share, then “Add to Home Screen”, and open Scroll from there.</div>
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+'use strict';
+const KEY = '__TOKEN__', VERSION = '__VERSION__';
+// Android over USB: the page is tunnelled to 127.0.0.1 through adb, so its stream rides the cable.
+const ADB = new URLSearchParams(location.search).get('src') === 'adb' || ['127.0.0.1', 'localhost'].includes(location.hostname);
+const $ = s => document.querySelector(s);
+const scroller = $('#scroller');
+let cfg = {speed: 2, natural: true, auto_speed: 90, swipe_right_next: true, keep_awake: true};
+let host = '', rtt = null, seq = 0;
+let autoOn = false, reader = null;     // reader: null = no read-aloud on the PC, else 'off' | 'follow' | 'handsfree'
+
+// ---------- connection: every sample goes on all lanes and the PC uses whichever copy lands
+// first. Two Wi-Fi lanes, so one TCP connection waiting on a lost packet can't freeze the
+// scroll, plus a cable lane whenever an iPhone is on USB (Personal Hotspot over the cable).
+const SID = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => (b % 36).toString(36)).join('');
+const lanes = [];     // {host, usb, ws, retry, dead, rtt}
+const isOpen = l => l.ws && l.ws.readyState === 1;
+const anyLive = () => lanes.some(isOpen);
+function addLane(h, usb) { const l = {host: h, usb, ws: null, retry: 0, dead: false, rtt: null}; lanes.push(l); connect(l); }
+function connect(l) {
+  if (l.dead || (l.ws && l.ws.readyState <= 1)) return;
+  const s = new WebSocket(`ws://${l.host}/ws?k=${encodeURIComponent(KEY)}&role=phone&sid=${SID}${l.usb ? '&via=usb' : ''}${ADB ? '&src=adb' : ''}`);
+  l.ws = s;
+  s.onopen = () => { if (s !== l.ws) return; l.retry = 0; status(); };
+  s.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m[0] === 'hello') {
+      if (m[1].version && m[1].version !== VERSION) { location.reload(); return; }   // the PC has a newer page
+      host = m[1].host; setCfg(m[1].cfg); setUsb(m[1].usb || []); status();
+      setAuto(!!m[1].auto); setReader(m[1].reader ?? null);
+    }
+    else if (m[0] === 'usb') setUsb(m[1]);
+    else if (m[0] === 'cfg') setCfg(m[1]);
+    else if (m[0] === 'auto') setAuto(!!m[1]);
+    else if (m[0] === 'reader') setReader(m[1] ?? null);
+    else if (m[0] === 'did' && !m[2]) toast('No browser under the mouse on the PC');
+    else if (m[0] === 'P') {
+      const r = performance.now() - m[1];
+      l.rtt = l.rtt == null ? r : Math.min(l.rtt * .9 + r * .1, Math.max(r, l.rtt * .9));
+      const rs = lanes.filter(x => x.rtt != null && isOpen(x)).map(x => x.rtt);
+      rtt = rs.length ? Math.min(...rs) : null; foot();
+    }
+  };
+  s.onclose = () => {
+    if (s !== l.ws) return;
+    l.ws = null; l.rtt = null; status();
+    if (!document.hidden && !l.dead) setTimeout(() => connect(l), Math.min(l.usb ? 3000 : 2000, 200 * 2 ** l.retry++));
+  };
+}
+function setUsb(addrs) {
+  if (ADB) return;
+  const want = addrs.map(a => `${a}:${location.port || 80}`);
+  for (const l of lanes) if (l.usb && !want.includes(l.host)) { l.dead = true; if (l.ws) l.ws.close(); }
+  for (let i = lanes.length - 1; i >= 0; i--) if (lanes[i].dead) lanes.splice(i, 1);
+  for (const h of want) if (!lanes.some(l => l.usb && l.host === h)) addLane(h, true);
+  status();
+}
+addLane(location.host, false); if (!ADB) addLane(location.host, false);
+const connectAll = () => lanes.forEach(connect);
+function sendRaw(txt) { for (const l of lanes) if (isOpen(l)) l.ws.send(txt); }
+function send(m) { sendRaw(JSON.stringify(m)); }
+// One-off actions carry an id: they arrive on every lane, and the PC does each once.
+function act(name) { send(['act', Array.from(crypto.getRandomValues(new Uint8Array(6)), b => (b % 36).toString(36)).join(''), name]); }
+function status() {
+  const live = anyLive(), usb = ADB || lanes.some(l => l.usb && isOpen(l));
+  $('#top').classList.toggle('ok', live);
+  $('#stxt').textContent = live ? (host || 'Connected') + (usb ? ' · USB' : '') : 'Connecting…';
+}
+setInterval(() => { for (const l of lanes) if (isOpen(l)) l.ws.send(JSON.stringify(['p', performance.now()])); }, 250);
+document.addEventListener('visibilitychange', () => {
+  fingers = 0; g = null; tap = null;
+  if (document.hidden) { for (const l of lanes) if (l.ws) l.ws.close(); } else { connectAll(); keepAwake(); }
+});
+window.addEventListener('pageshow', connectAll);
+
+// ---------- keep the screen on
+// Android over adb: the page is on 127.0.0.1, a secure context, so the Wake Lock API works.
+// iPhone over Wi-Fi: plain http, where Safari hides that API, so do what NoSleep.js does
+// (github.com/richtr/NoSleep.js, MIT; its media too): keep a tiny silent video playing.
+// It can only start from a tap, so every tap retries until it runs.
+const NATIVE_WAKE = 'wakeLock' in navigator;
+const NOSLEEP_MP4 = 'data:video/mp4;base64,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';
+let wakeLock = null, wakeVid = null;
+const wantAwake = () => ADB || cfg.keep_awake;
+function awakeOn() { return NATIVE_WAKE ? !!(wakeLock && !wakeLock.released) : !!(wakeVid && !wakeVid.paused); }
+function wakeVideo() {
+  if (wakeVid) return wakeVid;
+  const v = document.createElement('video');
+  v.setAttribute('title', 'Keep screen on');
+  v.setAttribute('playsinline', '');
+  const s = document.createElement('source');
+  s.src = NOSLEEP_MP4; s.type = 'video/mp4'; v.appendChild(s);
+  v.addEventListener('timeupdate', () => { if (v.currentTime > 0.5) v.currentTime = Math.random(); });
+  v.addEventListener('playing', awakeStatus); v.addEventListener('pause', awakeStatus);
+  return wakeVid = v;
+}
+async function keepAwake() {
+  if (document.hidden) return;
+  if (!wantAwake()) { letSleep(); return; }
+  if (awakeOn()) return;
+  if (NATIVE_WAKE) {
+    try { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', awakeStatus); } catch {}
+  } else {
+    try { await wakeVideo().play(); } catch {}
+  }
+  awakeStatus();
+}
+function letSleep() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  if (wakeVid && !wakeVid.paused) wakeVid.pause();
+  awakeStatus();
+}
+function awakeStatus() { $('#awst').textContent = !cfg.keep_awake ? '' : awakeOn() ? 'On' : 'Starts at your next tap'; }
+document.addEventListener('click', keepAwake, true);
+document.addEventListener('touchend', keepAwake, {capture: true, passive: true});
+keepAwake();
+
+// ---------- feedback: a haptic tick (Android: vibration; iOS 18+: the tick a switch control gives)
+let hapticEl = null;
+function haptic(ms) {
+  if (navigator.vibrate) { try { navigator.vibrate(ms); } catch {} return; }
+  try {
+    if (!hapticEl) {
+      hapticEl = document.createElement('label');
+      const i = document.createElement('input');
+      i.type = 'checkbox'; i.setAttribute('switch', '');
+      hapticEl.appendChild(i); hapticEl.style.display = 'none'; hapticEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(hapticEl);
+    }
+    hapticEl.click();
+  } catch {}
+}
+let toastTimer = 0;
+function toast(text) {
+  const t = $('#toast'); t.textContent = text; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+}
+
+// ---------- the native scroller: follow its position, frame by frame
+// "virtual" position = scrollTop + vbase; recentering (only while idle) changes both, not the sum.
+let vbase = 0, fingers = 0, active = false, lastVirt = null, lastChange = -1e9;
+const ivs = [];
+function middle() { return Math.round((scroller.scrollHeight - scroller.clientHeight) / 2); }
+function recenter() {
+  const mid = middle(), top = scroller.scrollTop;
+  if (Math.abs(top - mid) > mid * 0.25) { vbase += top - mid; scroller.scrollTop = mid; }
+}
+scroller.scrollTop = middle();
+
+// ---------- two-finger gestures: swipe sideways = chapter, pinch = zoom the PC page.
+// All listeners are passive, so the browser's own one-finger scrolling never waits for them.
+// While two fingers are (or were) down, the PC page is frozen: "absorb" moves vbase so the
+// position the PC follows doesn't change, whatever the native scroller does, fling included.
+const SWIPE_PX = 80, PINCH_STEP = Math.log(1.22);
+let g = null, tap = null, absorb = false, vFrozen = 0, absorbTop = 0, absorbChange = 0;
+const pair = e => {
+  const a = [...e.touches].find(t => t.identifier === g.ia), b = [...e.touches].find(t => t.identifier === g.ib);
+  return a && b ? [a, b] : null;
+};
+const mid = (a, b) => [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2];
+const span = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+
+scroller.addEventListener('touchstart', e => {
+  fingers = e.touches.length;
+  if (ADB && !document.fullscreenElement && document.documentElement.requestFullscreen)
+    document.documentElement.requestFullscreen({navigationUI: 'hide'}).catch(() => {});
+  if (fingers === 1 && !g) {
+    if (absorb) { absorb = false; vbase = vFrozen - scroller.scrollTop; }   // a new one-finger scroll
+    const t = e.touches[0];
+    tap = {t: performance.now(), x: t.clientX, y: t.clientY};
+  } else if (fingers >= 2 && !g) {
+    tap = null;
+    const [a, b] = e.touches, [x, y] = mid(a, b);
+    g = {ia: a.identifier, ib: b.identifier, x0: x, y0: y, d0: Math.max(30, span(a, b)), mode: null, dx: 0,
+         steps: 0, armed: false, done: false};
+    if (!absorb) {
+      absorb = true; vFrozen = scroller.scrollTop + vbase;
+      absorbTop = scroller.scrollTop; absorbChange = performance.now();
+    }
+  }
+}, {passive: true});
+
+scroller.addEventListener('touchmove', e => {
+  if (tap) {
+    const t = e.touches[0];
+    if (!t || Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10) tap = null;
+  }
+  if (!g || g.done) return;
+  const p = pair(e); if (!p) return;
+  const [x, y] = mid(...p), d = span(...p), dx = x - g.x0, dy = y - g.y0;
+  if (!g.mode) {
+    if (Math.abs(d - g.d0) > 30) g.mode = 'pinch';
+    else if (Math.abs(dx) > 22 && Math.abs(dx) > 1.3 * Math.abs(dy)) g.mode = 'swipe';
+    else if (Math.abs(dy) > 45) g.mode = 'none';
+    else return;
+  }
+  if (g.mode === 'swipe') {
+    g.dx = dx;
+    const armed = Math.abs(dx) >= SWIPE_PX;
+    if (armed && !g.armed) haptic(10);
+    g.armed = armed;
+    showSwipe(dx, armed);
+  } else if (g.mode === 'pinch') {
+    const r = Math.log(d / g.d0) / PINCH_STEP;          // steps of 1.22x, with a little hysteresis
+    while (r > g.steps + 0.6) { g.steps++; act('zoomin'); flash(true); }
+    while (r < g.steps - 0.6) { g.steps--; act('zoomout'); flash(false); }
+  }
+}, {passive: true});
+
+function touchEnd(e) {
+  fingers = e.touches.length;
+  if (g && !g.done && !pair(e)) {        // one of the two fingers lifted: the gesture is decided
+    g.done = true;
+    if (g.mode === 'swipe' && g.armed) {
+      const next = (g.dx > 0) === !!cfg.swipe_right_next;
+      act(next ? 'next' : 'prev');
+      commitSwipe(next);
+      haptic(20);
+    } else if (g.mode === 'swipe') hideGest(0);
+  }
+  if (fingers === 0) {
+    if (tap && autoOn && e.type === 'touchend' && performance.now() - tap.t < 300) { setAuto(false); act('auto:off'); }
+    g = null; tap = null;
+  }
+}
+scroller.addEventListener('touchend', touchEnd, {passive: true});
+scroller.addEventListener('touchcancel', touchEnd, {passive: true});
+// iOS can still pinch-zoom a page that asks not to be zoomed; these events are Safari's own.
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault());
+
+const RIGHT = 'M5 12h14M13 6l6 6-6 6', LEFT = 'M19 12H5M11 6l-6 6 6 6', PLUS = 'M12 5v14M5 12h14', MINUS = 'M5 12h14';
+let gestTimer = 0;
+function gest(path, label, scale, armed) {
+  clearTimeout(gestTimer);
+  const el = $('#gest');
+  $('#gpath').setAttribute('d', path); $('#glabel').textContent = label;
+  el.style.setProperty('--s', scale);
+  el.classList.toggle('armed', armed); el.classList.remove('pop'); el.classList.add('on');
+  hint(false);
+}
+function hideGest(ms) { clearTimeout(gestTimer); gestTimer = setTimeout(() => $('#gest').classList.remove('on', 'pop'), ms); }
+function showSwipe(dx, armed) {
+  const next = (dx > 0) === !!cfg.swipe_right_next;
+  gest(dx > 0 ? RIGHT : LEFT, next ? 'Next chapter' : 'Previous chapter', .55 + .45 * Math.min(1, Math.abs(dx) / SWIPE_PX), armed);
+}
+function commitSwipe(next) {
+  const el = $('#gest');
+  el.style.setProperty('--s', 1); el.classList.add('armed');
+  void el.offsetWidth; el.classList.add('pop');
+  $('#glabel').textContent = next ? 'Next chapter' : 'Previous chapter';
+  hideGest(700);
+}
+function flash(zoomIn) {
+  gest(zoomIn ? PLUS : MINUS, zoomIn ? 'Zoom in' : 'Zoom out', 1, true);
+  const el = $('#gest'); void el.offsetWidth; el.classList.add('pop');
+  haptic(8);
+  hideGest(650);
+}
+
+let lastTs = 0;
+function frame(ts) {
+  const now = performance.now();
+  if (absorb) {
+    const top = scroller.scrollTop;
+    if (top !== absorbTop) { absorbTop = top; absorbChange = now; }
+    vbase = vFrozen - top;
+    if (active) { active = false; send(['e', Math.max(now, ts + 0.01), vFrozen, seq++, now]); }
+    if (fingers === 0 && now - absorbChange > 150) { absorb = false; recenter(); }
+    lastTs = ts; lastVirt = vFrozen;
+    requestAnimationFrame(frame);
+    return;
+  }
+  const virt = scroller.scrollTop + vbase;
+  if (lastVirt !== null && virt !== lastVirt) { lastChange = now; hint(false); }
+  if (fingers > 0 || now - lastChange < 120) {
+    // Touched or moving: report every frame, even when still, so the PC never has to guess.
+    if (!active) active = true;
+    if (lastTs && ts - lastTs < 100) { ivs.push(ts - lastTs); if (ivs.length > 60) ivs.shift(); }
+    send(['s', ts, virt, seq++, now]);
+  } else if (active) {
+    active = false;
+    send(['e', Math.max(now, ts + 0.01), virt, seq++, now]);   // finger up and the page at rest
+    recenter();
+    foot();
+  }
+  lastTs = ts;
+  lastVirt = scroller.scrollTop + vbase;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- settings
+const speed = $('#speed'), aspeed = $('#aspeed');
+const fill = el => el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min) * 100) + '%');
+function paintSpeed() {
+  $('#spv').textContent = (+speed.value).toFixed(1) + '×'; fill(speed);
+  $('#asv').textContent = Math.round(+aspeed.value) + ' px/s'; fill(aspeed);
+}
+function seg(el, value) {
+  const bs = [...el.querySelectorAll('button')], i = Math.max(0, bs.findIndex(b => b.dataset.v === String(value)));
+  const k = el.querySelector('.knob');
+  k.style.width = `calc((100% - 4px) / ${bs.length})`;
+  k.style.transform = `translateX(${i * 100}%)`;
+  bs.forEach((b, j) => b.setAttribute('aria-pressed', j === i));
+}
+function setCfg(c) {
+  cfg = {...cfg, ...c};
+  if (document.activeElement !== speed) speed.value = cfg.speed;
+  if (document.activeElement !== aspeed) aspeed.value = cfg.auto_speed;
+  paintSpeed(); seg($('#dir'), cfg.natural ? 1 : 0);
+  seg($('#swipe'), cfg.swipe_right_next ? 1 : 0); seg($('#awake'), cfg.keep_awake ? 1 : 0);
+  awakeStatus();
+}
+function setAuto(on) {
+  autoOn = on;
+  document.body.classList.toggle('auto', on);
+  $('#play').setAttribute('aria-label', on ? 'Pause auto-scroll' : 'Start auto-scroll');
+}
+function setReader(st) {
+  reader = st;
+  $('#readrow').hidden = st == null;
+  if (st != null) seg($('#read'), st);
+}
+let speedTimer = 0, aspeedTimer = 0;
+speed.addEventListener('input', () => {
+  paintSpeed(); cfg.speed = +speed.value;
+  clearTimeout(speedTimer); speedTimer = setTimeout(() => send(['set', {speed: cfg.speed}]), 120);
+});
+aspeed.addEventListener('input', () => {
+  paintSpeed(); cfg.auto_speed = +aspeed.value;
+  clearTimeout(aspeedTimer); aspeedTimer = setTimeout(() => send(['set', {auto_speed: cfg.auto_speed}]), 120);
+});
+function onSeg(id, fn) {
+  $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (b) fn(b.dataset.v); });
+}
+onSeg('#dir', v => { cfg.natural = v === '1'; seg($('#dir'), v); send(['set', {natural: cfg.natural}]); });
+onSeg('#swipe', v => { cfg.swipe_right_next = v === '1'; seg($('#swipe'), v); send(['set', {swipe_right_next: cfg.swipe_right_next}]); });
+onSeg('#awake', v => { cfg.keep_awake = v === '1'; seg($('#awake'), v); send(['set', {keep_awake: cfg.keep_awake}]); keepAwake(); });
+onSeg('#read', v => {
+  if (v === reader) return;
+  setReader(v); act('read:' + v);
+  if (v === 'handsfree') setAuto(false);           // the PC stops auto-scroll too: both would scroll
+});
+$('#play').addEventListener('click', () => {
+  const on = !autoOn;
+  setAuto(on); act(on ? 'auto:on' : 'auto:off'); haptic(10);
+});
+$('#awakerow').hidden = ADB;
+const sheet = on => document.body.classList.toggle('open', on);
+$('#gear').addEventListener('click', () => { foot(); sheet(true); });
+$('#done').addEventListener('click', () => sheet(false));
+$('#scrim').addEventListener('click', () => sheet(false));
+$('#tip').hidden = ADB || !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
+
+function foot() {
+  const parts = [];
+  if (rtt != null) parts.push(`Latency ${Math.max(1, Math.round(rtt / 2))} ms`);
+  if (ivs.length > 8) { const s = [...ivs].sort((a, b) => a - b); parts.push(`${Math.round(1000 / s[s.length >> 1])} fps`); }
+  $('#foot').textContent = parts.join(' · ');
+}
+let hinted = true;
+function hint(on) { if (hinted !== on) { hinted = on; $('#hint').classList.toggle('gone', !on); } }
+
+setCfg(cfg);
+connectAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "mrsp.phone-scroll",
+  "name": "Phone scroll",
+  "version": "1.0.0",
+  "author": "Sayed Qutob",
+  "license": "MIT",
+  "description": "Turn the phone-scroll server on and off and tune how scrolling feels, live: instant mode, replay delay, prediction, smoothing, easing, speed and more.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Phone scroll",
+    "description": "On/off for the phone-scroll server, whether the phone is connected, and every scrolling setting",
+    "category": "Input",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

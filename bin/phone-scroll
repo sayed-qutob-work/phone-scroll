@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# phone-scroll: use a phone as a smooth scroll surface for this PC.
+set -euo pipefail
+unit=phone-scroll.service
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/phone-scroll/config.json"
+
+lan_ip() { ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}'; }
+subnet() { ip -4 route | awk -v ip="$(lan_ip)" '/scope link/ && $0 ~ "src " ip {print $1; exit}'; }
+wait_cfg() {
+  for _ in $(seq 50); do [[ -s $cfg ]] && return 0; sleep 0.1; done
+  echo "phone-scroll: no config yet (see: phone-scroll log)" >&2; exit 1
+}
+port() { jq -r .port "$cfg"; }
+# The router can hand this PC a new address (it went from .57 to .60), which strands a Home
+# Screen app saved with the number. The mDNS name (avahi) follows the PC, so links use it.
+mdns_host() {
+  local h; h="$(hostnamectl hostname 2>/dev/null || hostname).local"
+  [[ -n $(avahi-resolve -4 -n "$h" 2>/dev/null) ]] && echo "$h"
+}
+url() { wait_cfg; printf 'http://%s:%s/?k=%s\n' "${1:-$(mdns_host || lan_ip)}" "$(port)" "$(jq -r .token "$cfg")"; }
+firewall_hint() {
+  if systemctl is-active -q ufw 2>/dev/null && ! grep -q "tuple ### allow tcp $(port) " /etc/ufw/user.rules 2>/dev/null; then
+    echo
+    echo "The firewall still blocks the phone. Allow your home network once with:"
+    echo "  sudo ufw allow from $(subnet) to any port $(port) proto tcp"
+  fi
+}
+qr() {
+  local u; u=$(url)
+  qrencode -t ansiutf8 -m 2 "$u"
+  echo "Scan with the iPhone camera, or open: $u"
+  [[ $u == *.local:* ]] && echo "If the name doesn't load, this works until the address changes: $(url "$(lan_ip)")"
+  echo "Then in Safari: Share > Add to Home Screen, and open Scroll from the Home Screen."
+  firewall_hint
+}
+# The feel settings, through the running server (from this PC only). The key reaches curl on
+# stdin, so it never shows in the process list.
+tune_api() {
+  wait_cfg
+  local u="http://127.0.0.1:$(port)/tune?k=$(jq -r .token "$cfg")"
+  if (( $# )); then
+    curl -fsS --max-time 3 -H 'Content-Type: application/json' --data-binary "$1" --config - <<<"url = \"$u\""
+  else
+    curl -fsS --max-time 3 --config - <<<"url = \"$u\""
+  fi
+}
+need_on() { systemctl --user is-active -q "$unit" || { echo "phone-scroll is off (start it with: phone-scroll on)" >&2; exit 1; }; }
+set_feel() {
+  local a
+  (( $# )) || { echo "usage: phone-scroll set key=value ...   (keys: phone-scroll tune; also preset=NAME, reset=true)" >&2; exit 2; }
+  for a; do [[ $a =~ ^[a-z_0-9]+=. ]] || { echo "phone-scroll set: expected key=value, got: $a" >&2; exit 2; }; done
+  need_on
+  tune_api "$(jq -cn '[$ARGS.positional[] | capture("^(?<k>[a-z_0-9]+)=(?<v>.*)$") | {(.k): (.v as $v | try ($v | fromjson) catch $v)}] | add' --args "$@")"
+}
+notify() { notify-send -a "Phone scroll" "$@"; }
+listening() { [[ -s $cfg ]] && ss -Hltn "sport = :$(port)" | grep -q .; }
+# On/off for a keybinding: no terminal, so it reports through a notification.
+toggle() {
+  if systemctl --user is-active -q "$unit"; then
+    systemctl --user stop "$unit"
+    notify "Phone scroll off"
+    return
+  fi
+  if systemctl --user start "$unit"; then
+    for _ in $(seq 50); do listening && break; sleep 0.1; done
+  fi
+  if listening; then
+    notify "Phone scroll on" "$(url)"
+  else
+    notify -u critical "Phone scroll didn't start" "See: phone-scroll log"
+    return 1
+  fi
+}
+
+case "${1:-on}" in
+  on|start)  systemctl --user start "$unit"; qr ;;
+  off|stop)  systemctl --user stop "$unit"; echo "phone-scroll stopped" ;;
+  restart)   systemctl --user restart "$unit"; echo "phone-scroll restarted" ;;
+  toggle)    toggle ;;
+  set)       shift; set_feel "$@" ;;
+  tune)      need_on; tune_api | jq . ;;
+  status)    systemctl --user is-active "$unit" || true; [[ -s $cfg ]] && url ;;
+  qr)        qr ;;
+  url)       url ;;
+  calibrate) systemctl --user start "$unit"; wait_cfg
+             zen-browser "http://127.0.0.1:$(port)/cal?k=$(jq -r .token "$cfg")" >/dev/null 2>&1 &
+             echo "Opened the calibration page in Zen: click Start and keep the mouse still over it." ;;
+  log)       journalctl --user -u "$unit" -n "${2:-60}" --no-pager -o cat ;;
+  *)         echo "usage: phone-scroll [on|off|toggle|restart|status|qr|url|calibrate|log|tune|set key=value...]" >&2; exit 2 ;;
+esac

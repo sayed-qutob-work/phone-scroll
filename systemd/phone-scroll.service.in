@@ -1,0 +1,9 @@
+[Unit]
+Description=phone-scroll: phone as a smooth scroll surface
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I -u @DIR@/phone_scroll.py
+Restart=on-failure
+RestartSec=2
