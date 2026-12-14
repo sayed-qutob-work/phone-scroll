@@ -60,6 +60,7 @@ DEFAULTS = {
     'auto_speed': 90.0,        # auto-scroll, screen CSS px per second
     'swipe_right_next': True,  # two fingers pulled right = next chapter
     'keep_awake': True,        # iPhone: keep its screen on while the page is open
+    'two_tap': True,           # a two-finger tap on the phone = the reader's "read from here"
     # Keys pressed in the browser window under the mouse ("MODS+key", Hyprland key names).
     # Many reading sites use n / b (or ] / [) for the next / previous chapter.
     'keys': {'next': 'n', 'prev': 'b', 'zoomin': 'CTRL+equal', 'zoomout': 'CTRL+minus'},
@@ -150,7 +151,7 @@ class Config:
 
     def public(self):
         return {k: self.d[k] for k in ('speed', 'natural', 'calibrated', 'auto_speed', 'swipe_right_next',
-                                       'keep_awake')}
+                                       'keep_awake', 'two_tap')}
 
     def feel(self):
         return {k: self.d[k] for k in (*FEEL, *FEEL_FLAGS)}
@@ -398,9 +399,11 @@ class Hypr:
 class Reader:
     """An optional read-aloud reader, set in the config as "reader": {"cmd": ..., "proc": ...}.
 
-    Its CLI takes `mode follow|handsfree` and `stop`. It keeps `pid` and `status.json` in
-    $XDG_RUNTIME_DIR/<cmd>, and `proc` (default: cmd) is part of its process command line,
-    which tells a live reader from a reused pid."""
+    Its CLI takes `mode follow|handsfree` and `stop`, and for the phone's quick buttons
+    `reread` (read again from what is on screen now) and `skip --now` (never read the line
+    being read). It keeps `pid` and `status.json` in $XDG_RUNTIME_DIR/<cmd>; status.json may
+    carry `page` (a title) and `progress` (0..1), shown on the phone. `proc` (default: cmd)
+    is part of its process command line, which tells a live reader from a reused pid."""
 
     def __init__(self, conf):
         conf = conf if isinstance(conf, dict) else {}
@@ -429,13 +432,25 @@ class Reader:
             mode = None
         return 'handsfree' if mode == 'handsfree' else 'follow'
 
+    def info(self):
+        """What the phone's status pill shows while the reader runs: {'page', 'progress'}."""
+        try:
+            d = json.loads((self.dir / 'status.json').read_text())
+        except (OSError, ValueError):
+            return None
+        page, prog = d.get('page'), d.get('progress')
+        return {'page': page[:80] if isinstance(page, str) else '',
+                'progress': round(prog, 2) if isinstance(prog, (int, float)) and not isinstance(prog, bool) else None}
+
     def set(self, hypr, mode):
+        self.run(hypr, 'stop' if mode == 'off' else f'mode {mode}')
+
+    def run(self, hypr, args):
         # Started by Hyprland, like its key binding, not as a child of this service:
         # restarting phone-scroll must not take the reader down with it.
-        args = 'stop' if mode == 'off' else f'mode {mode}'
         out = hypr.req(f'dispatch hl.dsp.exec_cmd("{self.cmd} {args}")').strip()
         if out not in ('', 'ok'):
-            log(f'reader {mode}:', out[:300])
+            log(f'reader {args}:', out[:300])
 
 
 # ---------------------------------------------------------------- timing
@@ -1157,6 +1172,7 @@ class Server:
         self.hypr = Hypr()
         self.reader = Reader(self.cfg['reader'])
         self.reader_state = None            # None: no reader configured or installed
+        self.reader_info = None             # its page and progress, for the phone's pill
         self.reader_busy = False
         self.keys_pool = ThreadPoolExecutor(1, thread_name_prefix='keys')   # one at a time, in order
         self.reader_pool = ThreadPoolExecutor(1, thread_name_prefix='reader')
@@ -1271,7 +1287,7 @@ class Server:
                     kw[k] = round(max(lo, min(hi, num(s[k]))), 2)
                 except (TypeError, ValueError):
                     pass
-        for k in ('swipe_right_next', 'keep_awake', *FEEL_FLAGS):
+        for k in ('swipe_right_next', 'keep_awake', 'two_tap', *FEEL_FLAGS):
             if isinstance(s.get(k), bool):
                 kw[k] = s[k]
         if kw:
@@ -1340,6 +1356,14 @@ class Server:
                 self.engine.set_auto(False)
                 await self.broadcast(['auto', False])
             await self.set_reader(mode)
+        elif name in ('read:again', 'read:skip') and self.reader_state:
+            if self.reader_state == 'off':
+                if name == 'read:again':                     # not running: start it, it reads from here
+                    await self.set_reader('follow')
+                return
+            args = 'reread' if name == 'read:again' else 'skip --now'
+            await loop.run_in_executor(self.reader_pool, self.reader.run, self.hypr, args)
+            log(f'read-aloud: {args}')
 
     async def set_reader(self, mode):
         loop = asyncio.get_running_loop()
@@ -1370,6 +1394,10 @@ class Server:
             if st != self.reader_state:
                 self.reader_state = st
                 await self.broadcast(['reader', st])
+            info = self.reader.info() if st not in (None, 'off') else None
+            if info != self.reader_info:
+                self.reader_info = info
+                await self.broadcast(['rinfo', info])
 
     async def session(self, ws, role, sid='', via='wifi'):
         # A phone page opens two connections ("lanes") and sends every touch on both;
@@ -1391,7 +1419,8 @@ class Server:
             self.reader_state = None
         await ws.send_json(['hello', {'host': socket.gethostname(), 'cfg': self.cfg.public(),
                                       'version': self.version(), 'usb': self.usb,
-                                      'auto': self.engine.auto, 'reader': self.reader_state}])
+                                      'auto': self.engine.auto, 'reader': self.reader_state,
+                                      'rinfo': self.reader_info}])
         try:
             while True:
                 txt = await ws.recv()

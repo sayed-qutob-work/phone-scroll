@@ -23,7 +23,10 @@ the PC, and 9 ms from there to the compositor.
 Extras: two-finger swipes press next / previous keys in the window under the
 mouse, pinches zoom it, and auto-scroll glides at a steady speed. A read-aloud
 reader can be switched from the phone too, if you configure one (`reader` in
-the config, see `Reader` in `phone_scroll.py`).
+the config, see `Reader` in `phone_scroll.py`). The phone then shows a "Read
+from here" button (hold it for hands-free, skip a line, or stop), and a
+two-finger tap does the same; the status pill shows the reader's page and
+progress.
 
 ## Requirements
 

@@ -50,6 +50,24 @@ button{font:inherit;color:inherit}
   font-size:13px;font-weight:600;color:var(--dim);letter-spacing:-.08px}
 #dot{width:7px;height:7px;border-radius:50%;background:var(--warn);transition:background .3s}
 .ok #dot{background:var(--ok)}
+#stxt{max-width:calc(100vw - 80px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* read-aloud: the thumb button between auto-scroll and settings; hold it for the menu */
+#readbtn{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);
+  height:50px;padding:0 20px 0 16px;border-radius:999px;border:0;display:flex;align-items:center;gap:8px;
+  font-size:15px;font-weight:600;letter-spacing:-.2px;color:var(--fg);z-index:2;white-space:nowrap;
+  transition:transform .25s var(--ease)}
+#readbtn:active{transform:translateX(-50%) scale(.94)}
+#readbtn[hidden]{display:none}
+#rmenu{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 80px);min-width:230px;border-radius:14px;
+  overflow:hidden;z-index:6;opacity:0;pointer-events:none;transform:translate(-50%,8px) scale(.96);
+  transition:opacity .22s var(--ease),transform .3s var(--ease)}
+#rmenu.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+#rmenu button{display:block;width:100%;border:0;background:none;text-align:left;font-size:16px;padding:14px 18px}
+#rmenu button+button{border-top:.5px solid var(--sep)}
+#rmenu button:active{background:var(--fill)}
+#rmenu button[hidden]{display:none}
+#rmenu .stop{color:#ff453a}
 
 #gear{position:fixed;right:calc(env(safe-area-inset-right) + 18px);bottom:calc(env(safe-area-inset-bottom) + 18px);
   width:50px;height:50px;border-radius:50%;border:0;display:grid;place-items:center;color:var(--dim);z-index:2;
@@ -138,6 +156,17 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
   <svg class="pause" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2"/><rect x="14" y="4" width="4.5" height="16" rx="1.2"/></svg>
 </button>
 
+<button id="readbtn" class="glass" hidden aria-label="Read aloud from here; hold for more">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+    stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+  <span id="rlabel">Read from here</span>
+</button>
+<div id="rmenu" class="glass" role="menu">
+  <button data-a="hf" role="menuitem">Hands-free</button>
+  <button data-a="skip" role="menuitem">Never read this line</button>
+  <button data-a="stop" class="stop" role="menuitem">Stop reading</button>
+</div>
+
 <button id="gear" class="glass" aria-label="Settings">
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
     <path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.4"/><circle cx="10" cy="17" r="2.4"/>
@@ -174,13 +203,19 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;heigh
       <button data-v="off">Off</button><button data-v="follow">Follow</button><button data-v="handsfree">Hands-free</button>
     </div>
   </div>
+  <div class="row" id="taprow" hidden>
+    <div class="label"><span>Two-finger tap: read from here</span></div>
+    <div class="seg" id="twotap"><span class="knob"></span>
+      <button data-v="1">On</button><button data-v="0">Off</button>
+    </div>
+  </div>
   <div class="row" id="awakerow" hidden>
     <div class="label"><span>Keep this screen on</span><b id="awst"></b></div>
     <div class="seg" id="awake"><span class="knob"></span>
       <button data-v="1">On</button><button data-v="0">Off</button>
     </div>
   </div>
-  <div class="cap">Two fingers on the page: swipe sideways for the next or previous chapter, pinch to zoom the PC page. Tap the page to stop auto-scroll.</div>
+  <div class="cap">Two fingers on the page: swipe sideways for the next or previous chapter, pinch to zoom the PC page. Tap the page to stop auto-scroll. Hold the read button for hands-free, skipping a line, or stopping.</div>
   <div id="tip" class="tip" hidden>For full screen: tap Share, then “Add to Home Screen”, and open Scroll from there.</div>
   <div class="foot" id="foot"></div>
 </div>
@@ -192,9 +227,10 @@ const KEY = '__TOKEN__', VERSION = '__VERSION__';
 const ADB = new URLSearchParams(location.search).get('src') === 'adb' || ['127.0.0.1', 'localhost'].includes(location.hostname);
 const $ = s => document.querySelector(s);
 const scroller = $('#scroller');
-let cfg = {speed: 2, natural: true, auto_speed: 90, swipe_right_next: true, keep_awake: true};
+let cfg = {speed: 2, natural: true, auto_speed: 90, swipe_right_next: true, keep_awake: true, two_tap: true};
 let host = '', rtt = null, seq = 0;
 let autoOn = false, reader = null;     // reader: null = no read-aloud on the PC, else 'off' | 'follow' | 'handsfree'
+let rinfo = null;                      // the running reader's {page, progress}, for the pill
 
 // ---------- connection: every sample goes on all lanes and the PC uses whichever copy lands
 // first. Two Wi-Fi lanes, so one TCP connection waiting on a lost packet can't freeze the
@@ -214,12 +250,13 @@ function connect(l) {
     if (m[0] === 'hello') {
       if (m[1].version && m[1].version !== VERSION) { location.reload(); return; }   // the PC has a newer page
       host = m[1].host; setCfg(m[1].cfg); setUsb(m[1].usb || []); status();
-      setAuto(!!m[1].auto); setReader(m[1].reader ?? null);
+      setAuto(!!m[1].auto); rinfo = m[1].rinfo ?? null; setReader(m[1].reader ?? null);
     }
     else if (m[0] === 'usb') setUsb(m[1]);
     else if (m[0] === 'cfg') setCfg(m[1]);
     else if (m[0] === 'auto') setAuto(!!m[1]);
     else if (m[0] === 'reader') setReader(m[1] ?? null);
+    else if (m[0] === 'rinfo') { rinfo = m[1] ?? null; status(); }
     else if (m[0] === 'did' && !m[2]) toast('No browser under the mouse on the PC');
     else if (m[0] === 'P') {
       const r = performance.now() - m[1];
@@ -251,7 +288,11 @@ function act(name) { send(['act', Array.from(crypto.getRandomValues(new Uint8Arr
 function status() {
   const live = anyLive(), usb = ADB || lanes.some(l => l.usb && isOpen(l));
   $('#top').classList.toggle('ok', live);
-  $('#stxt').textContent = live ? (host || 'Connected') + (usb ? ' · USB' : '') : 'Connecting…';
+  const reading = live && (reader === 'follow' || reader === 'handsfree');
+  const pct = rinfo && rinfo.progress != null ? ` · ${Math.round(rinfo.progress * 100)}%` : '';
+  $('#stxt').textContent = !live ? 'Connecting…'
+    : reading ? (reader === 'handsfree' ? 'Hands-free' : 'Reading') + (rinfo && rinfo.page ? ' · ' + rinfo.page : '') + pct
+    : (host || 'Connected') + (usb ? ' · USB' : '');
 }
 setInterval(() => { for (const l of lanes) if (isOpen(l)) l.ws.send(JSON.stringify(['p', performance.now()])); }, 250);
 document.addEventListener('visibilitychange', () => {
@@ -358,7 +399,7 @@ scroller.addEventListener('touchstart', e => {
   } else if (fingers >= 2 && !g) {
     tap = null;
     const [a, b] = e.touches, [x, y] = mid(a, b);
-    g = {ia: a.identifier, ib: b.identifier, x0: x, y0: y, d0: Math.max(30, span(a, b)), mode: null, dx: 0,
+    g = {ia: a.identifier, ib: b.identifier, t0: performance.now(), x0: x, y0: y, d0: Math.max(30, span(a, b)), mode: null, dx: 0,
          steps: 0, armed: false, done: false};
     if (!absorb) {
       absorb = true; vFrozen = scroller.scrollTop + vbase;
@@ -404,6 +445,12 @@ function touchEnd(e) {
       commitSwipe(next);
       haptic(20);
     } else if (g.mode === 'swipe') hideGest(0);
+    // two fingers down and up again, barely moved: a tap = "read from here"
+    else if (!g.mode && performance.now() - g.t0 < 350 && cfg.two_tap && readHere(false)) {
+      gest(REREAD, 'Read from here', 1, true);
+      const el = $('#gest'); void el.offsetWidth; el.classList.add('pop');
+      hideGest(700);
+    }
   }
   if (fingers === 0) {
     if (tap && autoOn && e.type === 'touchend' && performance.now() - tap.t < 300) { setAuto(false); act('auto:off'); }
@@ -415,6 +462,7 @@ scroller.addEventListener('touchcancel', touchEnd, {passive: true});
 // iOS can still pinch-zoom a page that asks not to be zoomed; these events are Safari's own.
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault());
 
+const REREAD = 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5';
 const RIGHT = 'M5 12h14M13 6l6 6-6 6', LEFT = 'M19 12H5M11 6l-6 6 6 6', PLUS = 'M12 5v14M5 12h14', MINUS = 'M5 12h14';
 let gestTimer = 0;
 function gest(path, label, scale, armed) {
@@ -496,6 +544,7 @@ function setCfg(c) {
   if (document.activeElement !== aspeed) aspeed.value = cfg.auto_speed;
   paintSpeed(); seg($('#dir'), cfg.natural ? 1 : 0);
   seg($('#swipe'), cfg.swipe_right_next ? 1 : 0); seg($('#awake'), cfg.keep_awake ? 1 : 0);
+  seg($('#twotap'), cfg.two_tap ? 1 : 0);
   awakeStatus();
 }
 function setAuto(on) {
@@ -505,9 +554,27 @@ function setAuto(on) {
 }
 function setReader(st) {
   reader = st;
-  $('#readrow').hidden = st == null;
+  $('#readrow').hidden = $('#taprow').hidden = $('#readbtn').hidden = st == null;
   if (st != null) seg($('#read'), st);
+  $('#rlabel').textContent = st === 'off' ? 'Start reading' : 'Read from here';
+  $('#rmenu [data-a=hf]').textContent = st === 'handsfree' ? 'Hands-free off' : 'Hands-free';
+  $('#rmenu [data-a=skip]').hidden = $('#rmenu [data-a=stop]').hidden = st !== 'follow' && st !== 'handsfree';
+  if (st == null) menu(false);
+  status();
 }
+function readMode(v) {
+  if (v === reader) return;
+  setReader(v); act('read:' + v);
+  if (v === 'handsfree') setAuto(false);           // the PC stops auto-scroll too: both would scroll
+}
+// The reader forgets what it read and reads what is on the PC screen now (or starts, if off).
+function readHere(withToast) {
+  if (reader == null) return false;
+  act('read:again'); haptic(20);
+  if (withToast) toast(reader === 'off' ? 'Starting the reader…' : 'Reading from here');
+  return true;
+}
+function menu(on) { $('#rmenu').classList.toggle('on', on); }
 let speedTimer = 0, aspeedTimer = 0;
 speed.addEventListener('input', () => {
   paintSpeed(); cfg.speed = +speed.value;
@@ -523,11 +590,28 @@ function onSeg(id, fn) {
 onSeg('#dir', v => { cfg.natural = v === '1'; seg($('#dir'), v); send(['set', {natural: cfg.natural}]); });
 onSeg('#swipe', v => { cfg.swipe_right_next = v === '1'; seg($('#swipe'), v); send(['set', {swipe_right_next: cfg.swipe_right_next}]); });
 onSeg('#awake', v => { cfg.keep_awake = v === '1'; seg($('#awake'), v); send(['set', {keep_awake: cfg.keep_awake}]); keepAwake(); });
-onSeg('#read', v => {
-  if (v === reader) return;
-  setReader(v); act('read:' + v);
-  if (v === 'handsfree') setAuto(false);           // the PC stops auto-scroll too: both would scroll
+onSeg('#read', readMode);
+onSeg('#twotap', v => { cfg.two_tap = v === '1'; seg($('#twotap'), v); send(['set', {two_tap: cfg.two_tap}]); });
+
+// Read button: tap = read from here, hold = the menu.
+const rb = $('#readbtn');
+let holdTimer = 0, held = false;
+rb.addEventListener('pointerdown', () => {
+  held = false; clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { held = true; menu(true); haptic(15); }, 450);
 });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) rb.addEventListener(ev, () => clearTimeout(holdTimer));
+rb.addEventListener('contextmenu', e => e.preventDefault());
+rb.addEventListener('click', () => { if (held) held = false; else readHere(true); });
+$('#rmenu').addEventListener('click', e => {
+  const a = e.target.closest('button')?.dataset.a; if (!a) return;
+  menu(false); haptic(10);
+  if (a === 'hf') readMode(reader === 'handsfree' ? 'follow' : 'handsfree');
+  else if (a === 'skip') { act('read:skip'); toast('Won’t read that line again'); }
+  else if (a === 'stop') readMode('off');
+});
+// any touch outside the menu closes it
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#rmenu')) menu(false); }, true);
 $('#play').addEventListener('click', () => {
   const on = !autoOn;
   setAuto(on); act(on ? 'auto:on' : 'auto:off'); haptic(10);
